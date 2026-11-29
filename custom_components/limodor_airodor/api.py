@@ -19,7 +19,8 @@ from dataclasses import dataclass
 import aiohttp
 
 # Feste Breite wie in der App: 11 Zeichen; Temperatur/rF je 2 Zeichen (Ziffern, ggf. "-" oder Leerzeichen).
-_STA_RE = re.compile(r"STA(\d{7})([-\d ]{2})([-\d ]{2})")
+#_STA_RE = re.compile(r"STA(\d{7})([-\d ]{2})([-\d ]{2})")
+_STA_RE = re.compile(r"STA(\d{7})([-\d ]{3,4})\s*$")
 REQUEST_TIMEOUT = 8
 
 
@@ -40,18 +41,28 @@ class LimodorState:
     unknown: str  # Positionen 2-3 (noch nicht entschlüsselt)
     raw: str
 
-
 def parse_status(text: str) -> LimodorState:
     """STA-Antwort zerlegen. Wirft LimodorError bei unerwartetem Format."""
-    match = _STA_RE.search(text)
+    match = _STA_RE.search(text.strip())
     if not match:
         raise LimodorError(f"Unerwartete Antwort auf STA: {text!r}")
-    head, temp_s, hum_s = match.groups()
+    head, rest = match.groups()
+    rest = rest.strip()
+
+    # Fallunterscheidung nach Länge des Restes (Temperatur + Feuchte)
+    if len(rest) == 4:      # z. B. "2155" -> Temp. zweistellig
+        temp_s, hum_s = rest[:2], rest[2:]
+    elif len(rest) == 3:    # z. B. "555"  -> Temp. einstellig
+        temp_s, hum_s = rest[:1], rest[1:]
+    else:
+        raise LimodorError(f"Unerwartete Länge in {text!r}")
+
     try:
-        temperature = int(temp_s.strip())
-        humidity = int(hum_s.strip())
+        temperature = int(temp_s)
+        humidity = int(hum_s)
     except ValueError as err:
         raise LimodorError(f"Ungültige Temperatur/Feuchte in {text!r}") from err
+
     return LimodorState(
         program=int(head[0]),
         unknown=head[1:3],
@@ -62,6 +73,7 @@ def parse_status(text: str) -> LimodorState:
         humidity=humidity,
         raw=match.group(0)[3:],
     )
+
 
 
 class LimodorApi:
